@@ -465,8 +465,8 @@ textarea.ws-quick-text{ min-height: 0; resize: none; line-height: 1.35; padding-
 .ws-qc-item .msg{ color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ws-qc-empty{ padding: 18px 12px; color: #3fb37f; font-size: 13px; }
 .ws-qc-more{ padding: 8px 10px; font-size: 12px; }
-.ws-qc-fields{ display: grid; grid-template-columns: 1fr 1fr; gap: 10px 16px; margin-bottom: 12px; }
-.ws-qc-field{ display: grid; grid-template-columns: 1fr 90px 64px; align-items: center; gap: 8px; font-size: 13px; color: var(--s-200); }
+.ws-qc-fields{ display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-bottom: 12px; }
+.ws-qc-field{ display: grid; grid-template-columns: minmax(0, 1fr) 90px 78px; align-items: center; gap: 8px; font-size: 13px; color: var(--s-200); }
 .ws-qc-field em{ font-style: normal; font: 11px var(--mono); color: var(--text-dim); }
 
 /* Import / export dialogs */
@@ -498,7 +498,6 @@ textarea.ws-quick-text{ min-height: 0; resize: none; line-height: 1.35; padding-
 
 @media (max-width: 700px){
   .ws-format-grid{ grid-template-columns: repeat(2, 1fr); }
-  .ws-qc-fields{ grid-template-columns: 1fr; }
   .ws-qc-item{ grid-template-columns: 10px 36px 1fr auto; }
   .ws-qc-item .msg{ display: none; }
 }

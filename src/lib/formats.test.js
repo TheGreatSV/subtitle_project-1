@@ -24,6 +24,16 @@ describe('detection', () => {
 });
 
 describe('VTT', () => {
+  test('keeps text after a space-only first line (YouTube scrolling captions)', () => {
+    const cues = parseVtt('WEBVTT\n\n00:00:00.160 --> 00:00:02.390 align:start position:0%\n \nwelcome<00:00:00.480><c> back</c>\n\n00:00:02.390 --> 00:00:02.400\nwelcome back\n \n');
+    expect(cues.map((c) => c.text)).toEqual(['welcome back', 'welcome back']);
+  });
+
+  test('a space-only line in an empty cue does not swallow the next cue', () => {
+    const cues = parseVtt('WEBVTT\n\n1\n00:01.000 --> 00:02.000\n \n2\n00:03.000 --> 00:04.000\nBye\n');
+    expect(cues.map((c) => c.text)).toEqual(['', 'Bye']);
+  });
+
   test('header, mm:ss times, settings, NOTE/STYLE, voice + timestamp tags, entities', () => {
     const cues = parseVtt(`WEBVTT - title
 
@@ -105,7 +115,7 @@ describe('SBV / TXT / CSV', () => {
   test('CSV quotes and BOM/CRLF options', () => {
     const out = writeSubtitles(sample, 'csv', { bom: true, eol: 'crlf' });
     expect(out.charCodeAt(0)).toBe(0xFEFF);
-    expect(out).toContain('2,00:00:03,000,00:00:04,000,1.000,"Two\r\nlines, with ""quotes"""\r\n');
+    expect(out).toContain('2,"00:00:03,000","00:00:04,000",1.000,"Two\r\nlines, with ""quotes"""\r\n');
     expect(out.replace(/\r\n/g, '').includes('\n')).toBe(false);
   });
   test('SRT via parseSubtitles round trip', () => {

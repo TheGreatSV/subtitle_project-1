@@ -85,6 +85,13 @@ function cleanVttText(t) {
   ).trim();
 }
 
+/**
+ * YouTube's scrolling captions start some cues with a line holding only a space. That line is part
+ * of the cue, not the end of it, as long as real text (not another cue) comes next.
+ */
+const isLeadingSpacer = (lines, i) => lines[i] !== '' && (lines[i + 1] || '').trim() !== ''
+  && !VTT_ARROW.test(lines[i + 1]) && !VTT_ARROW.test(lines[i + 2] || '');
+
 export function parseVtt(content) {
   const lines = normalizeNewlines(content).split('\n');
   const cues = [];
@@ -105,7 +112,7 @@ export function parseVtt(content) {
     const top = /\bline:(?:0|[0-9](?:\.\d+)?%|1[0-9]%)/.test(settings);
     i += 1;
     const text = [];
-    while (i < lines.length && lines[i].trim() !== '' && !VTT_ARROW.test(lines[i])) {
+    while (i < lines.length && (lines[i].trim() !== '' || (text.length === 0 && isLeadingSpacer(lines, i))) && !VTT_ARROW.test(lines[i])) {
       text.push(lines[i]);
       i += 1;
     }
@@ -294,7 +301,7 @@ const writers = {
 
   csv: (cues) => [
     ['Index', 'Start', 'End', 'Duration (s)', 'Text'].join(','),
-    ...cues.map((c, i) => [i + 1, formatTime(c.startMs), formatTime(c.endMs), ((c.endMs - c.startMs) / 1000).toFixed(3), csvCell(c.text)].join(',')),
+    ...cues.map((c, i) => [i + 1, csvCell(formatTime(c.startMs)), csvCell(formatTime(c.endMs)), ((c.endMs - c.startMs) / 1000).toFixed(3), csvCell(c.text)].join(',')),
   ].join('\n') + '\n',
 };
 
