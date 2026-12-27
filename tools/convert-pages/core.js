@@ -56,8 +56,10 @@ export function parseText(text, name) {
  *   onLoad   – ({ name, text, bytes, encoding }) => boolean (true = loaded, show result)
  *   getCues  – () => cues to write (after the tool's own changes)
  *   getNotes – optional () => extra notes shown above the preview
+ *   problems – optional (cues) => notes about timing problems (default: problemNotes)
+ *   write    – optional (format, cues, options) => file text, or null for the normal writer
  */
-export function setupTool(root, { onLoad, getCues, getNotes = () => [], defaultBom = false, outputSuffix = '' }) {
+export function setupTool(root, { onLoad, getCues, getNotes = () => [], problems = problemNotes, write = () => null, defaultBom = false, outputSuffix = '' }) {
   const $ = (k) => root.querySelector(`[data-c="${k}"]`);
   const drop = $('drop'), input = $('file'), paste = $('paste'), pasteBox = $('paste-box'),
     pasteBtn = $('paste-go'), pasteToggle = $('paste-toggle'), result = $('result'), info = $('info'),
@@ -97,7 +99,8 @@ export function setupTool(root, { onLoad, getCues, getNotes = () => [], defaultB
     if (!api.loaded) return;
     const cues = getCues();
     const fmt = to.value;
-    const out = writeSubtitles(cues, fmt, { eol: eol.value, bom: bom.checked, title: api.name });
+    const options = { eol: eol.value, bom: bom.checked, title: api.name };
+    const out = write(fmt, cues, options) ?? writeSubtitles(cues, fmt, options);
     const lines = out.replace(/^﻿/, '').split(/\r?\n/);
     preview.value = lines.slice(0, 40).join('\n') + (lines.length > 40 ? `\n…  (${plural(lines.length - 40, 'more line')})` : '');
     const fileName = `${baseName(api.name)}${outputSuffix}.${FORMATS[fmt].ext}`;
@@ -107,7 +110,7 @@ export function setupTool(root, { onLoad, getCues, getNotes = () => [], defaultB
     dl.download = fileName;
     dl.querySelector('span').textContent = `Download ${fileName}`;
     $('note').textContent = FORMATS[fmt].note;
-    const notes = [...getNotes(), ...problemNotes(cues)];
+    const notes = [...getNotes(), ...problems(cues)];
     warn.innerHTML = '';
     notes.forEach(n => { const li = document.createElement('li'); li.textContent = n; warn.appendChild(li); });
     warn.hidden = !notes.length;

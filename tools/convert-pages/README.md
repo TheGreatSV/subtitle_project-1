@@ -12,17 +12,22 @@ npm i -D esbuild            # once
 python build.py             # writes out/convert/** and out/tools/**
 npx esbuild converter.js --bundle --minify --format=iife --target=es2018 --legal-comments=none --outfile=out/assets/converter.js
 npx esbuild shift.js     --bundle --minify --format=iife --target=es2018 --legal-comments=none --outfile=out/assets/shift.js
+npx esbuild overlap.js   --bundle --minify --format=iife --target=es2018 --legal-comments=none --outfile=out/assets/overlap.js
 npx esbuild encoding.js  --bundle --minify --format=iife --target=es2018 --legal-comments=none --outfile=out/assets/encoding.js
 copy convert.css out\assets\convert.css
 ```
 
 Then copy `out/convert`, `out/tools` and `out/assets` into `D:\subtitle_mainhome\Subtitle_home`.
 
+**Note:** the site pages have been edited since `build.py` last ran, and the overlap page only exists on the site.
+Copy only `out/assets` over, not `out/convert` or `out/tools`, or newer text will be lost.
+
 ## Files
 - `build.py` – page template, SEO copy, FAQ and structured data for every page
 - `core.js` – shared tool UI: drop/paste, preview, output options, download, GA4 events
 - `converter.js` – format converter pages
 - `shift.js` – shift subtitles (by an amount, from a time onward, or set the first cue)
+- `overlap.js` – fix overlapping subtitles (`overlap-lib.js` finds and fixes, `overlap.test.mjs` tests it)
 - `encoding.js` – fix encoding page (pick/suggest encoding, repair double-encoded UTF-8)
 - `detect.js` – encoding detection, also used by the converters for legacy files
 - `convert.css` – shared styles (same palette as home.html)
