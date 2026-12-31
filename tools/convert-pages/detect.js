@@ -35,6 +35,8 @@ export function decode(bytes, enc) {
 function script(ch) {
   const c = ch.codePointAt(0);
   if (c < 0x80) return /[A-Za-z]/.test(ch) ? 'ascii' : null;
+  // Latin-1 punctuation and signs (¿ ¡ « » ° · ª º × ÷ …) are punctuation, not a script.
+  if ((c >= 0xA0 && c <= 0xBF) || c === 0xD7 || c === 0xF7) return null;
   if ((c >= 0x300 && c <= 0x36F) || c === 0x200C || c === 0x200D) return null; // combining marks, joiners
   if ((c >= 0x3000 && c <= 0x303F) || (c >= 0xFF00 && c <= 0xFF20) || (c >= 0xFF3B && c <= 0xFF40) || (c >= 0xFF5B && c <= 0xFF65)) return null; // CJK punctuation
   if (c >= 0xC0 && c <= 0x24F && c !== 0xD7 && c !== 0xF7) return 'latin';
@@ -67,7 +69,9 @@ const COMMON = {
 };
 const COMMON_SET = Object.fromEntries(Object.entries(COMMON).map(([k, v]) => [k, new Set(v)]));
 // Latin letters that are rare in real text but common in mis-decoded text.
-const RARE_LATIN = new Set('ÐÞÝðþýŕĺľďťŔĹĽĎŤ¤¦¨´¸ÆæØøÅåßÌÒÙÈÀ'.split(''));
+// (À È Ì Ò Ù Æ Ø Å ß are everyday letters in French, Italian, German and the Nordic
+// languages, so they don't count against an encoding.)
+const RARE_LATIN = new Set('ÐÞÝðþýŕĺľďťŔĹĽĎŤ'.split(''));
 
 /** Mojibake markers: UTF-8 bytes read as Windows-1252/Latin-1. */
 const MOJIBAKE = /Ã[\u0080-¿]|Â[ -¿]|â€[\u0080-¿‘-›™œ]|Ã©|Ã¨|Ã¶|Ã¼/g;
@@ -101,6 +105,9 @@ export function score(raw) {
       if (!lower && ch !== ch.toLowerCase() && prevLower) upperAfterLower += 1;
       prevLower = lower;
     }
+    // A Latin-1 sign between two letters ("Za¿ó³æ") is a wrong code page; real punctuation
+    // like ¿ ¡ « » sits at the edge of a word.
+    if (/\p{L}[\u00A0-\u00BF\u00D7\u00F7]+\p{L}/u.test(w)) { s -= 2; continue; }
     if (!nonAscii) continue; // plain ASCII words say nothing about the encoding
     if (scripts.has('other')) { s -= 2; continue; }
     if (scripts.size > 1) { s -= 3; continue; }
