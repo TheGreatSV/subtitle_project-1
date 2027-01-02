@@ -25,6 +25,8 @@ const STRICT_SRT_TIME = /^\d{2}:\d{2}:\d{2},\d{3}$/;
 const STRICT_VTT_TIME = /^(?:\d{2,}:)?\d{2}:\d{2}\.\d{3}$/;
 const STRICT_SBV_TIME = /^\d{1,2}:\d{2}:\d{2}\.\d{3}$/;
 // Two time-like groups with an arrow between them: a time line even in the middle of a block.
+// A full time followed by an arrow, its end missing or broken ("00:00:56,000 -->").
+const TIME_THEN_ARROW = /^\s*\d{1,2}\s*[:;.]\s*\d{2}\s*[:;.]\s*\d{2}\s*[,.;:]\s*\d{1,3}\s*(?:-{1,3}\s?>|[–—]\s?>|=>|→)/;
 const STRONG_TIME = /\d{1,2}\s*[:;.lO]\s*[\dlO?]{1,2}\s*[:;.,lO]\s*[\dlO?]{1,3}.{0,6}?(?:-{1,3}\s?>|[–—]\s?>|=>|→)\s*[\dlO?]{1,3}\s*[:;.lO]/;
 const LOOKS_LIKE_TIME = /\d{1,2}\s*[:;.]\s*\d{2}\s*[:;.,]\s*\d{1,3}|-{1,3}\s?>|→/;
 const INDEX_LINE = /^\s*\d{1,6}\s*$/;
@@ -196,6 +198,15 @@ const VTT_TEXT = (t) =>
 
 const visible = (t) => String(t).replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
 
+/**
+ * A single word in the number's place that clearly isn't dialogue ("NOT_A_NUMBER", "5a", "#5").
+ * Plain words ("Yes", "STOP") stay text: they could be a line of the subtitle before.
+ */
+const isBrokenIndex = (line) => {
+  const t = line.trim();
+  return t.length > 0 && t.length <= 24 && !/\s/.test(t) && /[\d_#]/.test(t) && !/[.!?,…]$/.test(t);
+};
+
 /** Reading time for a line with no usable end: about 17 characters a second, 1–6 s. */
 const estimateMs = (text) => {
   const chars = String(text).replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim().length;
@@ -230,6 +241,7 @@ const ISSUES = {
   'stray-number': ['quiet', 'Removed a stray copy of the next line’s number'],
   empty: ['quiet', 'Removed lines with no text'],
   'vtt-header': ['quiet', 'Added the missing WEBVTT header'],
+  'bad-number': ['fixed', 'Removed a subtitle number that wasn’t a number'],
   'no-subtitles': ['review', 'No subtitles with readable times were found in this file'],
 };
 
@@ -241,11 +253,19 @@ const makeReport = () => {
     return item;
   };
   const list = () =>
-    [...map.entries()].map(([code, items]) => {
-      const [level, title] = ISSUES[code] || ['fixed', code];
-      return { code, level, title, count: items.length, items: items.filter((x) => Object.keys(x).length) };
-    });
-  return { add, list };
+    [...map.entries()]
+      .filter(([, items]) => items.length)
+      .map(([code, items]) => {
+        const [level, title] = ISSUES[code] || ['fixed', code];
+        return { code, level, title, count: items.length, items: items.filter((x) => Object.keys(x).length) };
+      });
+  const entries = () => [...map.entries()].flatMap(([code, items]) => items.map((item) => [code, item]));
+  const remove = (code, item) => {
+    const items = map.get(code);
+    const at = items ? items.indexOf(item) : -1;
+    if (at >= 0) items.splice(at, 1);
+  };
+  return { add, list, entries, remove };
 };
 
 const LEVEL_ORDER = { review: 0, fixed: 1, quiet: 2 };
@@ -357,12 +377,17 @@ const readCues = (text, format, report) => {
           tl.pop();
         }
       }
-      newCue({ start: timing.start, end: timing.end, line: i + 1, index: pendingIndex ? Number(pendingIndex.text) : null });
+      newCue({ start: timing.start, end: timing.end, line: i + 1, rawTime: line.trim(), index: pendingIndex && !pendingIndex.broken ? Number(pendingIndex.text) : null });
       pendingIndex = null;
       continue;
     }
 
     const nextLine = lines[i + 1] != null ? lines[i + 1] : '';
+    if (!INDEX_LINE.test(line) && isBrokenIndex(line) && readTimingLine(nextLine, format)) {
+      report.add('bad-number', { line: i + 1, before: line.trim() });
+      pendingIndex = { text: line.trim(), line: i + 1, atBlockStart, broken: true };
+      continue;
+    }
     if (INDEX_LINE.test(line)) {
       const nextIsTiming = !!readTimingLine(nextLine, format);
       if (nextIsTiming) {
@@ -371,10 +396,17 @@ const readCues = (text, format, report) => {
         continue;
       }
       // A number followed by a broken time line, even with no blank line before it.
-      if (!atBlockStart && cur && STRONG_TIME.test(nextLine)) {
+      if (!atBlockStart && cur && (STRONG_TIME.test(nextLine) || TIME_THEN_ARROW.test(nextLine))) {
         newCue({ start: null, end: null, line: i + 1, index: Number(line.trim()), broken: nextLine.trim() });
-        cur.reportItem = report.add('unreadable-time', { line: i + 1, before: nextLine.trim() });
+        report.add('unreadable-time', { line: i + 1, before: nextLine.trim() });
         i++;
+        continue;
+      }
+      // With no blank line before it, a number is only a new subtitle (with its time line
+      // missing) when it is exactly the next number after the current one's.
+      if (!atBlockStart && cur && cur.index != null && Number(line.trim()) === cur.index + 1 && nextLine.trim() && !INDEX_LINE.test(nextLine)) {
+        newCue({ start: null, end: null, line: i + 1, index: Number(line.trim()), broken: null });
+        report.add('no-time', { line: i + 1 });
         continue;
       }
       // A number at the start of a block followed by text but no readable time: a cue whose
@@ -382,16 +414,16 @@ const readCues = (text, format, report) => {
       if (atBlockStart && nextLine.trim() && cur) {
         const broken = LOOKS_LIKE_TIME.test(nextLine) ? nextLine.trim() : null;
         newCue({ start: null, end: null, line: i + 1, index: Number(line.trim()), broken });
-        cur.reportItem = report.add(broken ? 'unreadable-time' : 'no-time', { line: i + 1, before: broken || undefined });
+        report.add(broken ? 'unreadable-time' : 'no-time', { line: i + 1, before: broken || undefined });
         if (broken) i++; // the broken time line is not text
         continue;
       }
     }
 
     // A time-like line we can't read: at the start of a block, or clearly a time line anywhere.
-    if (cur && !INDEX_LINE.test(line) && ((atBlockStart && LOOKS_LIKE_TIME.test(line)) || STRONG_TIME.test(line))) {
+    if (cur && !INDEX_LINE.test(line) && ((atBlockStart && LOOKS_LIKE_TIME.test(line)) || STRONG_TIME.test(line) || TIME_THEN_ARROW.test(line))) {
       newCue({ start: null, end: null, line: i + 1, index: null, broken: line.trim() });
-      cur.reportItem = report.add('unreadable-time', { line: i + 1, before: line.trim() });
+      report.add('unreadable-time', { line: i + 1, before: line.trim() });
       continue;
     }
 
@@ -412,8 +444,8 @@ const readCues = (text, format, report) => {
     const broken = leadText.find((l) => LOOKS_LIKE_TIME.test(l.text));
     const words = leadText.filter((l) => l !== broken);
     if (words.length) {
-      const reportItem = report.add(broken ? 'unreadable-time' : 'no-time', { line: leadText[0].line, before: broken ? broken.text : undefined });
-      cues.unshift({ start: null, end: null, line: leadText[0].line, index: null, broken: broken ? broken.text : null, textLines: words.map((l) => l.text), reportItem });
+      report.add(broken ? 'unreadable-time' : 'no-time', { line: leadText[0].line, before: broken ? broken.text : undefined });
+      cues.unshift({ start: null, end: null, line: leadText[0].line, index: null, broken: broken ? broken.text : null, textLines: words.map((l) => l.text) });
     }
   }
   return cues;
@@ -509,7 +541,7 @@ const repairTiming = (list, report, durationMs) => {
     }
     for (const c of run) {
       c.placed = true;
-      if (c.typo) c.reportItem = report.add('time-typo', { line: c.line, before: c.typo });
+      if (c.typo) report.add('time-typo', { line: c.line, before: c.typo });
     }
     i = j;
   }
@@ -553,14 +585,37 @@ const repairTiming = (list, report, durationMs) => {
     }
   }
 
-  // Placed lines report the time they ended up with, after every step above.
-  for (const c of list) if (c.reportItem) c.reportItem.after = `${msToTime(c.start)} --> ${msToTime(c.end)}`;
-
   // 7. Things to look at, left as they are.
   for (const c of list) {
     const len = c.end - c.start;
     if (len > 12000 && len > estimateMs(c.text) * 3) report.add('long', { line: c.line, after: `${Math.round(len / 1000)} s` });
     if (durationMs && c.start > durationMs + 1000) report.add('after-video', { line: c.line, after: msToTime(c.start) });
+  }
+};
+
+/**
+ * A subtitle can be repaired in several steps (a time over 59 minutes, then ending before it
+ * starts, then moved as a typo). Report it once, under the most important heading, from the
+ * time line in the file to the time it ended up with.
+ */
+const TIMING_RANK = { 'unreadable-time': 0, 'no-time': 0, 'time-typo': 0, 'end-before-start': 1, 'zero-length': 1, 'time-overflow': 2, 'time-format': 3 };
+const mergeTimingReports = (list, report) => {
+  const byLine = new Map();
+  for (const [code, item] of report.entries()) {
+    if (!(code in TIMING_RANK) || item.line == null) continue;
+    if (!byLine.has(item.line)) byLine.set(item.line, []);
+    byLine.get(item.line).push({ code, item });
+  }
+  const cueAt = new Map();
+  for (const c of list) if (c.line != null && !cueAt.has(c.line)) cueAt.set(c.line, c);
+  for (const [line, group] of byLine) {
+    group.sort((a, b) => TIMING_RANK[a.code] - TIMING_RANK[b.code]);
+    group.slice(1).forEach(({ code, item }) => report.remove(code, item));
+    const keep = group[0].item;
+    const c = cueAt.get(line);
+    if (!c) continue;
+    if (c.rawTime) keep.before = c.rawTime;
+    keep.after = `${msToTime(c.start)} --> ${msToTime(c.end)}`;
   }
 };
 
@@ -597,12 +652,14 @@ export const diagnoseSubtitles = (input, { fileName = '', durationMs = null, par
         if (c.start != null) report.add('empty', { line: c.line });
         continue;
       }
-      list.push({ start: c.start, end: c.end, text: body, line: c.line, broken: c.broken || null, reportItem: c.reportItem || null });
+      list.push({ start: c.start, end: c.end, text: body, line: c.line, broken: c.broken || null, rawTime: c.rawTime || c.broken || null });
     }
   }
 
-  if (list.length && list.some((c) => c.start != null)) repairTiming(list, report, durationMs);
-  else if (format !== 'ass') list = []; // no readable time anywhere: not a subtitle file
+  if (list.length && list.some((c) => c.start != null)) {
+    repairTiming(list, report, durationMs);
+    mergeTimingReports(list, report);
+  } else if (format !== 'ass') list = []; // no readable time anywhere: not a subtitle file
 
   const subtitles = list.map((c, k) => ({
     index: k + 1,
